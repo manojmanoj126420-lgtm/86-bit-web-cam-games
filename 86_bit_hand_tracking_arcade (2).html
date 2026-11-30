@@ -1,0 +1,2353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>86-BIT ARCADE | Neural Hand & Finger Tracking</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Retro Pixel Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+    <!-- Pinned MediaPipe Hands CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --bg-dark: #090a14;
+            --cabinet-bg: #14172b;
+            --neon-cyan: #00f5d4;
+            --neon-pink: #ff007f;
+            --neon-yellow: #fee440;
+            --neon-green: #00ff66;
+            --neon-purple: #9b5de5;
+            --border-light: #3a416f;
+        }
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        body {
+            background-color: var(--bg-dark);
+            color: #e2e8f0;
+            font-family: 'VT323', monospace;
+            font-size: 1.25rem;
+            overflow-x: hidden;
+            background-image:
+                radial-gradient(circle at 50% 0%, #1e1b4b 0%, transparent 60%),
+                linear-gradient(rgba(0, 245, 212, 0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(0, 245, 212, 0.03) 1px, transparent 1px);
+            background-size: 100% 100%, 32px 32px, 32px 32px;
+        }
+
+        h1, h2, h3, .font-pixel {
+            font-family: 'Press Start 2P', cursive;
+        }
+
+        /* CRT Scanline Overlay */
+        .crt-overlay {
+            position: fixed;
+            inset: 0;
+            pointer-events: none;
+            z-index: 9999;
+            background:
+                linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.22) 50%),
+                linear-gradient(90deg, rgba(255, 0, 0, 0.025), rgba(0, 255, 0, 0.01), rgba(0, 0, 255, 0.025));
+            background-size: 100% 4px, 6px 100%;
+        }
+
+        /* Retro Pixel Borders & Buttons */
+        .pixel-box {
+            background: var(--cabinet-bg);
+            border: 4px solid var(--border-light);
+            box-shadow:
+                0 0 0 4px #05060c,
+                inset 0 0 20px rgba(0, 0, 0, 0.7);
+            border-radius: 8px;
+        }
+
+        .pixel-btn {
+            font-family: 'Press Start 2P', cursive;
+            font-size: 0.7rem;
+            padding: 0.65rem 1rem;
+            border: 3px solid #fff;
+            background: #252a4a;
+            color: #fff;
+            box-shadow: 4px 4px 0px #000;
+            transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.15s ease;
+            cursor: pointer;
+            text-transform: uppercase;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.45rem;
+            border-radius: 4px;
+            touch-action: manipulation;
+        }
+
+        .pixel-btn:hover {
+            background: #353c69;
+            transform: translate(-1px, -1px);
+            box-shadow: 5px 5px 0px #000;
+        }
+
+        .pixel-btn:active {
+            transform: translate(3px, 3px);
+            box-shadow: 1px 1px 0px #000;
+        }
+
+        .pixel-btn-cyan {
+            background: #008b78;
+            border-color: var(--neon-cyan);
+            color: #fff;
+            text-shadow: 2px 2px 0 #000;
+        }
+        .pixel-btn-cyan:hover { background: #00a891; }
+
+        .pixel-btn-pink {
+            background: #a30052;
+            border-color: var(--neon-pink);
+            color: #fff;
+            text-shadow: 2px 2px 0 #000;
+        }
+        .pixel-btn-pink:hover { background: #c70064; }
+
+        .game-card-active {
+            border-color: var(--neon-cyan) !important;
+            box-shadow: 0 0 18px rgba(0, 245, 212, 0.35), 4px 4px 0 #000 !important;
+        }
+
+        .tool-btn-active {
+            border-color: var(--neon-yellow) !important;
+            background: #2e365e !important;
+            box-shadow: 0 0 10px rgba(254, 228, 64, 0.5), 2px 2px 0 #000 !important;
+        }
+
+        .glow-cyan { text-shadow: 0 0 10px rgba(0, 245, 212, 0.7), 2px 2px 0 #000; }
+        .glow-yellow { text-shadow: 0 0 10px rgba(254, 228, 64, 0.7), 2px 2px 0 #000; }
+
+        #gameCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            background: #05060c;
+            border-radius: 4px;
+            cursor: crosshair;
+            touch-action: none;
+        }
+
+        #handCanvas {
+            transform: scaleX(-1);
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            border-radius: 4px;
+            background: #05060c;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col">
+    <!-- Retro CRT Scanline Overlay -->
+    <div id="crtOverlay" class="crt-overlay"></div>
+
+    <!-- Top Navigation Bar -->
+    <header class="border-b-4 border-[#3a416f] bg-[#0e1021]/95 sticky top-0 z-40 px-4 py-3 shadow-lg">
+        <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+            <!-- Brand Logo -->
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 bg-[#ff007f] border-2 border-white flex items-center justify-center shadow-[3px_3px_0_#000] rounded">
+                    <span class="font-pixel text-white text-xs">86</span>
+                </div>
+                <div>
+                    <h1 class="text-sm sm:text-xl text-[#00f5d4] glow-cyan tracking-wider">86-BIT ARCADE</h1>
+                    <p class="text-xs sm:text-sm text-[#fee440] tracking-widest uppercase">Neural Hand & Finger Tracking OS v8.6</p>
+                </div>
+            </div>
+
+            <!-- Controls & Status -->
+            <div class="flex flex-wrap items-center gap-2">
+                <button id="btnToggleCam" class="pixel-btn pixel-btn-cyan text-xs">
+                    <span>📷</span>
+                    <span id="camBtnText">ENABLE WEBCAM</span>
+                </button>
+                <button id="btnToggleStageCam" class="pixel-btn text-xs" title="Overlay Semi-Transparent Webcam on Stage">
+                    <span>👁️</span>
+                    <span id="stageCamBtnText">CAM OVERLAY: OFF</span>
+                </button>
+                <button id="btnToggleSound" class="pixel-btn text-xs" title="Toggle 8-Bit Audio">
+                    <span>🔊</span>
+                    <span class="hidden sm:inline">SFX: ON</span>
+                </button>
+                <button id="btnToggleCRT" class="pixel-btn text-xs" title="Toggle CRT Scanlines">
+                    <span>📺</span>
+                    <span class="hidden sm:inline">CRT: ON</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Arcade Cabinet Container -->
+    <main class="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-6 flex flex-col gap-5">
+
+        <!-- Status / Notification Banner -->
+        <div id="statusBanner" class="pixel-box px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 border-[#00f5d4]/60 bg-[#10162f]">
+            <div class="flex items-center gap-3">
+                <span id="trackingPulse" class="w-3 h-3 rounded-full bg-[#fee440]"></span>
+                <span id="statusText" class="text-base sm:text-lg text-[#00f5d4]">
+                    CAMERA: FALLBACK (MOUSE/TOUCH) — Click "ENABLE WEBCAM" for 21-Point Hand Tracking!
+                </span>
+            </div>
+            <div class="flex items-center gap-4 text-sm sm:text-base">
+                <span class="text-slate-400">GESTURE: <strong id="gestureBadge" class="text-[#fee440]">MOUSE/TOUCH</strong></span>
+                <span class="text-slate-400">FINGERS: <strong id="fingerCountBadge" class="text-[#00ff66]">--</strong></span>
+            </div>
+        </div>
+
+        <!-- Game & Studio Selector Grid -->
+        <section aria-label="Game and Studio Selection" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <!-- Game 1 -->
+            <button data-game="blaster" class="game-select-btn pixel-box p-3.5 text-left transition-all hover:border-[#00f5d4] game-card-active flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between w-full">
+                    <span class="font-pixel text-[11px] text-[#00f5d4]">01. ASTEROID 86</span>
+                    <span class="text-xl">🚀</span>
+                </div>
+                <p class="text-slate-300 text-sm leading-tight">Point index finger to steer ship. <span class="text-[#fee440]">PINCH</span> to fire dual plasma bolts!</p>
+                <div class="flex justify-between items-center w-full pt-1 border-t border-slate-700/70 text-xs">
+                    <span class="text-[#ff007f]">PINCH SHOOT</span>
+                    <span class="text-slate-400">HI: <span id="hi-blaster" class="text-white">0</span></span>
+                </div>
+            </button>
+
+            <!-- Game 2 -->
+            <button data-game="slicer" class="game-select-btn pixel-box p-3.5 text-left transition-all hover:border-[#ff007f] flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between w-full">
+                    <span class="font-pixel text-[11px] text-[#ff007f]">02. PIXEL SLASHER</span>
+                    <span class="text-xl">⚔️</span>
+                </div>
+                <p class="text-slate-300 text-sm leading-tight">Swipe your <span class="text-[#00f5d4]">INDEX FINGER</span> like a neon katana to slice fruits & dodge bombs.</p>
+                <div class="flex justify-between items-center w-full pt-1 border-t border-slate-700/70 text-xs">
+                    <span class="text-[#00ff66]">FINGER BLADE</span>
+                    <span class="text-slate-400">HI: <span id="hi-slicer" class="text-white">0</span></span>
+                </div>
+            </button>
+
+            <!-- Game 3 -->
+            <button data-game="flappy" class="game-select-btn pixel-box p-3.5 text-left transition-all hover:border-[#fee440] flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between w-full">
+                    <span class="font-pixel text-[11px] text-[#fee440]">03. CYBER FLAP</span>
+                    <span class="text-xl">👾</span>
+                </div>
+                <p class="text-slate-300 text-sm leading-tight">Pulse <span class="text-[#ff007f]">PINCH</span> or <span class="text-[#00ff66]">OPEN PALM</span> to fire thrusters through neon gates!</p>
+                <div class="flex justify-between items-center w-full pt-1 border-t border-slate-700/70 text-xs">
+                    <span class="text-[#fee440]">PALM PULSE</span>
+                    <span class="text-slate-400">HI: <span id="hi-flappy" class="text-white">0</span></span>
+                </div>
+            </button>
+
+            <!-- Game 4 -->
+            <button data-game="pong" class="game-select-btn pixel-box p-3.5 text-left transition-all hover:border-[#9b5de5] flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between w-full">
+                    <span class="font-pixel text-[11px] text-[#9b5de5]">04. NEON PONG 86</span>
+                    <span class="text-xl">🏓</span>
+                </div>
+                <p class="text-slate-300 text-sm leading-tight">Move <span class="text-[#00f5d4]">INDEX FINGER</span> vertically vs AI. Pinch on impact for Power Smash!</p>
+                <div class="flex justify-between items-center w-full pt-1 border-t border-slate-700/70 text-xs">
+                    <span class="text-[#9b5de5]">VERTICAL AIM</span>
+                    <span class="text-slate-400">HI: <span id="hi-pong" class="text-white">0</span></span>
+                </div>
+            </button>
+
+            <!-- Game 5 -->
+            <button data-game="catcher" class="game-select-btn pixel-box p-3.5 text-left transition-all hover:border-[#00ff66] flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between w-full">
+                    <span class="font-pixel text-[11px] text-[#00ff66]">05. LASER CATCHER</span>
+                    <span class="text-xl">💎</span>
+                </div>
+                <p class="text-slate-300 text-sm leading-tight">Slide finger horizontally to catch coins & gems. <span class="text-[#fee440]">PINCH</span> for magnet beam!</p>
+                <div class="flex justify-between items-center w-full pt-1 border-t border-slate-700/70 text-xs">
+                    <span class="text-[#00ff66]">MAGNET PINCH</span>
+                    <span class="text-slate-400">HI: <span id="hi-catcher" class="text-white">0</span></span>
+                </div>
+            </button>
+
+            <!-- Game 6 -->
+            <button data-game="bubbles" class="game-select-btn pixel-box p-3.5 text-left transition-all hover:border-[#ff8800] flex flex-col justify-between gap-2">
+                <div class="flex items-center justify-between w-full">
+                    <span class="font-pixel text-[11px] text-[#ff8800]">06. BUBBLE POP 86</span>
+                    <span class="text-xl">🫧</span>
+                </div>
+                <p class="text-slate-300 text-sm leading-tight">Aim at rising neon bubbles and <span class="text-[#ff007f]">PINCH</span> or wave palm for combo pops!</p>
+                <div class="flex justify-between items-center w-full pt-1 border-t border-slate-700/70 text-xs">
+                    <span class="text-[#ff8800]">COMBO POP</span>
+                    <span class="text-slate-400">HI: <span id="hi-bubbles" class="text-white">0</span></span>
+                </div>
+            </button>
+
+            <!-- Mode 7: Air Canvas 86 Studio -->
+            <button data-game="canvas" class="game-select-btn pixel-box p-3.5 text-left transition-all hover:border-[#00f5d4] sm:col-span-2 flex flex-col justify-between gap-2 bg-[#161c36]">
+                <div class="flex items-center justify-between w-full">
+                    <span class="font-pixel text-[11px] text-[#00f5d4] glow-cyan">07. AIR CANVAS 86 STUDIO ✨</span>
+                    <span class="text-xl">🎨</span>
+                </div>
+                <p class="text-slate-200 text-sm leading-tight">
+                    Draw in mid-air! Point <span class="text-[#00f5d4]">INDEX FINGER</span> to aim, <span class="text-[#ff007f]">PINCH</span> (or hold click/touch) to paint neon glow, 8-bit pixels, rainbow, spray & mirror art!
+                </p>
+                <div class="flex justify-between items-center w-full pt-1 border-t border-slate-700/70 text-xs">
+                    <span class="text-[#fee440]">GESTURE PAINT • UNDO • PNG EXPORT</span>
+                    <span class="text-[#00ff66]">CREATIVE MODE</span>
+                </div>
+            </button>
+        </section>
+
+        <!-- Main Playfield + Hand Telemetry Split -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+            <!-- Left/Center: Main Arcade Screen (8 cols on lg) -->
+            <div class="lg:col-span-8 pixel-box p-3 sm:p-4 flex flex-col gap-3 relative">
+                <!-- Screen Top HUD -->
+                <div class="flex flex-wrap items-center justify-between gap-2 bg-[#090a14] px-3 py-2 border-2 border-[#2a3055] rounded">
+                    <div class="flex items-center gap-4">
+                        <span class="font-pixel text-xs text-[#00f5d4]" id="hudGameTitle">ASTEROID 86</span>
+                        <span id="hudLevelWrapper" class="text-slate-400 text-base">WAVE/LVL: <strong id="hudLevel" class="text-white">1</strong></span>
+                    </div>
+                    <div id="hudStatsWrapper" class="flex items-center gap-5">
+                        <span class="text-base">LIVES: <strong id="hudLives" class="text-[#ff007f]">❤️❤️❤️</strong></span>
+                        <span class="font-pixel text-xs sm:text-sm text-[#fee440]">SCORE: <span id="hudScore">0000</span></span>
+                    </div>
+                    <div id="hudCanvasStatus" class="hidden items-center gap-3 text-sm">
+                        <span class="text-slate-400">BRUSH: <strong id="hudBrushMode" class="text-[#00f5d4]">NEON GLOW</strong></span>
+                        <span class="text-slate-400">STATE: <strong id="hudDrawState" class="text-[#fee440]">AIMING</strong></span>
+                    </div>
+                </div>
+
+                <!-- Air Canvas Toolbar (Visible only in Air Canvas 86 mode) -->
+                <div id="airCanvasToolbar" class="hidden flex-col gap-2.5 bg-[#090a14] p-3 border-2 border-[#00f5d4]/50 rounded">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <!-- Neon Color Swatches -->
+                        <div class="flex items-center gap-1.5" role="group" aria-label="Brush Colors">
+                            <span class="font-pixel text-[9px] text-slate-400 mr-1">COLOR:</span>
+                            <button data-color="#00f5d4" class="canvas-color-btn w-7 h-7 rounded border-2 border-white shadow-[0_0_8px_#00f5d4]" style="background:#00f5d4" title="Neon Cyan"></button>
+                            <button data-color="#ff007f" class="canvas-color-btn w-7 h-7 rounded border-2 border-slate-600" style="background:#ff007f" title="Neon Magenta"></button>
+                            <button data-color="#00ff66" class="canvas-color-btn w-7 h-7 rounded border-2 border-slate-600" style="background:#00ff66" title="Neon Green"></button>
+                            <button data-color="#fee440" class="canvas-color-btn w-7 h-7 rounded border-2 border-slate-600" style="background:#fee440" title="Arcade Gold"></button>
+                            <button data-color="#ff7b00" class="canvas-color-btn w-7 h-7 rounded border-2 border-slate-600" style="background:#ff7b00" title="Electric Orange"></button>
+                            <button data-color="#ffffff" class="canvas-color-btn w-7 h-7 rounded border-2 border-slate-600" style="background:#ffffff" title="Pure White"></button>
+                        </div>
+
+                        <!-- Brush Sizes -->
+                        <div class="flex items-center gap-1.5" role="group" aria-label="Brush Sizes">
+                            <span class="font-pixel text-[9px] text-slate-400 mr-1">SIZE:</span>
+                            <button data-size="4" class="canvas-size-btn pixel-btn text-[9px] py-1 px-2">S</button>
+                            <button data-size="9" class="canvas-size-btn pixel-btn text-[9px] py-1 px-2 tool-btn-active">M</button>
+                            <button data-size="18" class="canvas-size-btn pixel-btn text-[9px] py-1 px-2">L</button>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-800">
+                        <!-- Brush Styles -->
+                        <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Brush Styles">
+                            <button data-style="neon" class="canvas-style-btn pixel-btn text-[9px] py-1 px-2 tool-btn-active">✨ NEON</button>
+                            <button data-style="pixel" class="canvas-style-btn pixel-btn text-[9px] py-1 px-2">👾 PIXEL</button>
+                            <button data-style="rainbow" class="canvas-style-btn pixel-btn text-[9px] py-1 px-2">🌈 RAINBOW</button>
+                            <button data-style="spray" class="canvas-style-btn pixel-btn text-[9px] py-1 px-2">💨 SPRAY</button>
+                            <button id="btnToggleMirror" class="pixel-btn text-[9px] py-1 px-2">🪞 MIRROR: OFF</button>
+                        </div>
+
+                        <!-- Canvas Actions -->
+                        <div class="flex items-center gap-1.5">
+                            <button id="btnUndoArt" class="pixel-btn text-[9px] py-1 px-2.5" title="Undo Last Stroke">↩️ UNDO</button>
+                            <button id="btnClearArt" class="pixel-btn pixel-btn-pink text-[9px] py-1 px-2.5">🗑️ CLEAR</button>
+                            <button id="btnExportArt" class="pixel-btn pixel-btn-cyan text-[9px] py-1 px-2.5">💾 SAVE PNG</button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Responsive Game Canvas Container (16:9 Logical 960x540) -->
+                <div id="canvasWrapper" class="relative w-full aspect-video bg-[#05060c] border-4 border-[#252a4a] rounded overflow-hidden">
+                    <canvas id="gameCanvas" width="960" height="540"></canvas>
+
+                    <!-- Overlay Menu (Start / Game Over / Pause) -->
+                    <div id="gameOverlay" class="absolute inset-0 bg-[#05060c]/88 backdrop-blur-xs flex flex-col items-center justify-center p-4 sm:p-6 text-center z-20">
+                        <div class="max-w-md flex flex-col items-center gap-3 sm:gap-4">
+                            <span id="overlayTag" class="px-3 py-1 bg-[#ff007f] text-white font-pixel text-[10px] rounded">READY TO PLAY</span>
+                            <h2 id="overlayTitle" class="text-lg sm:text-3xl text-[#00f5d4] glow-cyan leading-snug">ASTEROID 86</h2>
+                            <p id="overlayDesc" class="text-slate-200 text-base sm:text-xl leading-relaxed">
+                                Point your Index Finger to steer. Pinch Thumb & Index together to fire dual plasma bolts!
+                            </p>
+                            <div id="overlayFinalScore" class="hidden font-pixel text-xs sm:text-base text-[#fee440] bg-[#14172b] px-4 py-2 border-2 border-[#fee440] rounded">
+                                FINAL SCORE: 0
+                            </div>
+                            <button id="btnStartGame" class="pixel-btn pixel-btn-pink text-xs sm:text-base mt-1 px-6 py-3">
+                                ▶ START GAME
+                            </button>
+                            <p class="text-xs text-slate-400">Works immediately with Mouse/Touch OR Webcam Hand Tracking</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Arcade Cabinet Action Bar -->
+                <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
+                    <div class="flex items-center gap-2">
+                        <button id="btnRestartGame" class="pixel-btn text-xs">↻ RESTART</button>
+                        <button id="btnPauseGame" class="pixel-btn text-xs">⏸ PAUSE</button>
+                    </div>
+                    <div class="text-sm text-slate-400 flex items-center gap-2">
+                        <span>TIP:</span>
+                        <span id="quickTipText" class="text-[#00f5d4]">Keep hand 1-2 ft from webcam in good lighting.</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right: Webcam Hand & Finger Skeletal Tracker Panel (4 cols on lg) -->
+            <aside class="lg:col-span-4 pixel-box p-3 sm:p-4 flex flex-col gap-4">
+                <div class="flex items-center justify-between border-b-2 border-[#2a3055] pb-2">
+                    <h3 class="text-xs text-[#fee440] glow-yellow">HAND TRACKER HUD</h3>
+                    <span id="fpsCounter" class="text-sm text-[#00ff66]">60 FPS</span>
+                </div>
+
+                <!-- Live Webcam + Skeleton Canvas -->
+                <div class="relative w-full aspect-[4/3] bg-[#05060c] border-4 border-[#252a4a] rounded overflow-hidden">
+                    <video id="webcamVideo" class="hidden" playsinline muted></video>
+                    <canvas id="handCanvas" width="320" height="240"></canvas>
+
+                    <!-- Camera Off Placeholder -->
+                    <div id="camPlaceholder" class="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-[#070913]">
+                        <div class="text-4xl mb-2">🖐️</div>
+                        <p class="font-pixel text-[10px] text-[#00f5d4] mb-2">WEBCAM STANDBY</p>
+                        <p class="text-sm text-slate-400 mb-3 leading-tight">Enable camera for 21-point 86-bit skeletal finger tracking.</p>
+                        <button id="btnPlaceholderCam" class="pixel-btn pixel-btn-cyan text-[10px] py-2 px-3">
+                            ACTIVATE CAMERA
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Real-Time Finger Telemetry Bars -->
+                <div class="bg-[#090a14] p-3 border-2 border-[#2a3055] rounded flex flex-col gap-2.5">
+                    <div class="flex justify-between text-sm">
+                        <span class="text-slate-400">TRACKING ENGINE:</span>
+                        <span id="engineStatus" class="text-[#fee440]">FALLBACK (MOUSE)</span>
+                    </div>
+
+                    <!-- Pinch Distance Meter -->
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-[#00f5d4]">PINCH / TRIGGER TENSION</span>
+                            <span id="pinchValText" class="text-white">0%</span>
+                        </div>
+                        <div class="w-full h-3 bg-[#14172b] border border-[#3a416f] rounded-xs overflow-hidden">
+                            <div id="pinchMeterBar" class="h-full bg-[#ff007f] transition-all duration-75" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <!-- Open Palm Meter -->
+                    <div>
+                        <div class="flex justify-between text-xs mb-1">
+                            <span class="text-[#00ff66]">PALM SPREAD / OPENNESS</span>
+                            <span id="palmValText" class="text-white">0%</span>
+                        </div>
+                        <div class="w-full h-3 bg-[#14172b] border border-[#3a416f] rounded-xs overflow-hidden">
+                            <div id="palmMeterBar" class="h-full bg-[#00ff66] transition-all duration-75" style="width: 0%"></div>
+                        </div>
+                    </div>
+
+                    <!-- Individual Finger LEDs -->
+                    <div class="pt-1 border-t border-slate-800">
+                        <span class="text-xs text-slate-400 block mb-1.5">EXTENDED FINGERS:</span>
+                        <div class="grid grid-cols-5 gap-1.5 text-center font-pixel text-[9px]">
+                            <div id="led-thumb" class="py-1.5 bg-[#14172b] border border-slate-700 text-slate-500 rounded">THM</div>
+                            <div id="led-index" class="py-1.5 bg-[#14172b] border border-slate-700 text-slate-500 rounded">IDX</div>
+                            <div id="led-middle" class="py-1.5 bg-[#14172b] border border-slate-700 text-slate-500 rounded">MID</div>
+                            <div id="led-ring" class="py-1.5 bg-[#14172b] border border-slate-700 text-slate-500 rounded">RNG</div>
+                            <div id="led-pinky" class="py-1.5 bg-[#14172b] border border-slate-700 text-slate-500 rounded">PNK</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Gesture Guide Box -->
+                <div class="bg-[#090a14] p-3 border-2 border-[#2a3055] rounded text-sm space-y-1.5">
+                    <h4 class="font-pixel text-[10px] text-[#ff007f] mb-2">GESTURE CONTROLS</h4>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-300">☝️ Index Tip</span>
+                        <span class="text-[#00f5d4]">Aim / Move / Slice</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-300">🤏 Thumb + Index</span>
+                        <span class="text-[#fee440]">Fire / Draw / Smash</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-300">🖐️ Open Palm</span>
+                        <span class="text-[#00ff66]">Thruster / Wave Pop</span>
+                    </div>
+                </div>
+            </aside>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="border-t-4 border-[#3a416f] bg-[#090a14] py-4 px-4 mt-8 text-center text-slate-400 text-base">
+        <p>86-BIT NEURAL ARCADE SYSTEM • MEDIAPIPE 21-LANDMARK HAND TRACKING & WEB AUDIO SYNTHESIS</p>
+    </footer>
+
+    <!-- Application Logic -->
+    <script>
+        /**
+         * ============================================================================
+         * 1. 8-BIT CHIPTUNE SOUND SYNTHESIZER (Safe Web Audio Unlock)
+         * ============================================================================
+         */
+        class RetroAudio {
+            constructor() {
+                this.ctx = null;
+                this.enabled = true;
+            }
+
+            unlock() {
+                try {
+                    if (!this.ctx) {
+                        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                        if (AudioCtx) this.ctx = new AudioCtx();
+                    }
+                    if (this.ctx && this.ctx.state === 'suspended') {
+                        this.ctx.resume().catch(() => {});
+                    }
+                } catch (e) {
+                    // Safe ignore if browser restricts audio
+                }
+            }
+
+            playTone(freq, type = 'square', duration = 0.1, slideFreq = null, volume = 0.1) {
+                if (!this.enabled) return;
+                try {
+                    this.unlock();
+                    if (!this.ctx || this.ctx.state !== 'running') return;
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.type = type;
+                    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+                    if (slideFreq) {
+                        osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideFreq), this.ctx.currentTime + duration);
+                    }
+                    gain.gain.setValueAtTime(volume, this.ctx.currentTime);
+                    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.start();
+                    osc.stop(this.ctx.currentTime + duration);
+                } catch (e) {}
+            }
+
+            shoot() { this.playTone(880, 'square', 0.08, 240, 0.07); }
+            slice() { this.playTone(1200, 'sawtooth', 0.07, 420, 0.08); }
+            flap() { this.playTone(320, 'square', 0.09, 640, 0.08); }
+            magnet() { this.playTone(520, 'triangle', 0.12, 980, 0.08); }
+            pop() { this.playTone(720, 'sine', 0.06, 1350, 0.09); }
+            pongHit(pitch = 480) { this.playTone(pitch, 'square', 0.06, pitch * 1.25, 0.08); }
+            score() {
+                this.playTone(587.33, 'square', 0.07, null, 0.09);
+                setTimeout(() => this.playTone(880, 'square', 0.12, null, 0.09), 65);
+            }
+            explosion() {
+                this.playTone(140, 'sawtooth', 0.22, 35, 0.14);
+                this.playTone(90, 'square', 0.2, 25, 0.12);
+            }
+            gameOver() {
+                const notes = [440, 392, 349.23, 261.63];
+                notes.forEach((n, i) => {
+                    setTimeout(() => this.playTone(n, 'sawtooth', 0.18, null, 0.1), i * 150);
+                });
+            }
+            start() {
+                const notes = [261.63, 329.63, 392.00, 523.25];
+                notes.forEach((n, i) => {
+                    setTimeout(() => this.playTone(n, 'square', 0.09, null, 0.09), i * 75);
+                });
+            }
+        }
+
+        const sfx = new RetroAudio();
+        window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
+
+        /**
+         * ============================================================================
+         * 2. GLOBAL HAND & POINTER INPUT STATE MANAGER
+         * ============================================================================
+         */
+        const InputState = {
+            mode: 'MOUSE',      // 'CAMERA' or 'MOUSE'
+            x: 0.5,             // Normalized 0..1
+            y: 0.5,             // Normalized 0..1
+            trail: [],          // Recent points in logical 960x540 space
+            isPinching: false,  // Pinch or Pointer Down
+            pointerDown: false, // Explicit mouse/touch hold state
+            pinchStrength: 0,   // 0..100
+            isOpenPalm: false,
+            palmOpenness: 0,    // 0..100
+            justTriggered: false,
+            prevTriggerState: false,
+            fingers: [false, false, false, false, false],
+            handDetected: false,
+            gestureName: 'MOUSE/TOUCH',
+            stageCamOverlay: false
+        };
+
+        // 21-landmark hand skeleton connections (self-contained, no external drawing_utils needed)
+        const HAND_BONES = [
+            [0,1],[1,2],[2,3],[3,4],       // Thumb
+            [0,5],[5,6],[6,7],[7,8],       // Index
+            [5,9],[9,10],[10,11],[11,12],  // Middle
+            [9,13],[13,14],[14,15],[15,16],// Ring
+            [13,17],[0,17],[17,18],[18,19],[19,20] // Pinky & Palm
+        ];
+
+        /**
+         * ============================================================================
+         * 3. BULLETPROOF MEDIAPIPE HANDS + GETUSERMEDIA TRACKING ENGINE
+         * ============================================================================
+         */
+        const videoEl = document.getElementById('webcamVideo');
+        const handCanvas = document.getElementById('handCanvas');
+        const handCtx = handCanvas.getContext('2d');
+        let mpHands = null;
+        let mediaStream = null;
+        let cameraRunning = false;
+        let trackingRafId = null;
+        let isProcessingFrame = false;
+
+        function setCameraBanner(statusMsg, engineLabel, engineColorClass, pulseColor) {
+            document.getElementById('statusText').textContent = statusMsg;
+            const eng = document.getElementById('engineStatus');
+            eng.textContent = engineLabel;
+            eng.className = engineColorClass;
+            const pulse = document.getElementById('trackingPulse');
+            pulse.style.backgroundColor = pulseColor;
+        }
+
+        async function initHandTracking() {
+            if (cameraRunning) {
+                stopHandTracking();
+                return;
+            }
+
+            const btnCam = document.getElementById('btnToggleCam');
+            const camBtnText = document.getElementById('camBtnText');
+
+            try {
+                sfx.unlock();
+                camBtnText.textContent = 'LOADING AI...';
+                setCameraBanner(
+                    'LOADING AI MODEL & REQUESTING WEBCAM — Mouse/Touch remains active!',
+                    'LOADING AI MODEL...',
+                    'text-[#00f5d4]',
+                    '#00f5d4'
+                );
+
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    throw new Error('Webcam API unavailable in this browser/context.');
+                }
+
+                // Request webcam stream directly via getUserMedia
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+                    audio: false
+                });
+
+                videoEl.srcObject = mediaStream;
+                await videoEl.play();
+
+                // Initialize MediaPipe Hands with pinned CDN locateFile
+                if (!mpHands) {
+                    if (typeof window.Hands !== 'function') {
+                        throw new Error('MediaPipe Hands library failed to load from CDN.');
+                    }
+                    mpHands = new window.Hands({
+                        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/${file}`
+                    });
+
+                    mpHands.setOptions({
+                        maxNumHands: 1,
+                        modelComplexity: 1,
+                        minDetectionConfidence: 0.62,
+                        minTrackingConfidence: 0.62
+                    });
+
+                    mpHands.onResults(onHandResults);
+                }
+
+                cameraRunning = true;
+                InputState.mode = 'CAMERA';
+
+                document.getElementById('camPlaceholder').classList.add('hidden');
+                camBtnText.textContent = 'USE MOUSE MODE';
+                btnCam.classList.remove('pixel-btn-cyan');
+                btnCam.classList.add('pixel-btn-pink');
+
+                setCameraBanner(
+                    'CAMERA: ONLINE — Show your hand to track 21 finger landmarks!',
+                    'CAMERA: ONLINE',
+                    'text-[#00ff66]',
+                    '#00ff66'
+                );
+                sfx.start();
+
+                // Start resilient rAF frame loop
+                processVideoLoop();
+            } catch (err) {
+                console.warn('Hand tracking fallback triggered:', err);
+                stopHandTracking(true);
+            }
+        }
+
+        async function processVideoLoop() {
+            if (!cameraRunning) return;
+
+            if (videoEl.readyState >= 2 && mpHands && !isProcessingFrame) {
+                isProcessingFrame = true;
+                try {
+                    await mpHands.send({ image: videoEl });
+                } catch (err) {
+                    console.warn('Frame inference skipped:', err);
+                } finally {
+                    isProcessingFrame = false;
+                }
+            }
+
+            trackingRafId = requestAnimationFrame(processVideoLoop);
+        }
+
+        function stopHandTracking(wasError = false) {
+            cameraRunning = false;
+            isProcessingFrame = false;
+            if (trackingRafId) {
+                cancelAnimationFrame(trackingRafId);
+                trackingRafId = null;
+            }
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(track => {
+                    try { track.stop(); } catch (e) {}
+                });
+                mediaStream = null;
+            }
+            videoEl.srcObject = null;
+
+            InputState.mode = 'MOUSE';
+            InputState.handDetected = false;
+            InputState.isPinching = InputState.pointerDown;
+            InputState.isOpenPalm = false;
+            InputState.gestureName = 'MOUSE/TOUCH';
+
+            document.getElementById('camPlaceholder').classList.remove('hidden');
+            const btnCam = document.getElementById('btnToggleCam');
+            document.getElementById('camBtnText').textContent = 'ENABLE WEBCAM';
+            btnCam.classList.remove('pixel-btn-pink');
+            btnCam.classList.add('pixel-btn-cyan');
+
+            setCameraBanner(
+                wasError
+                    ? 'CAMERA: FALLBACK (MOUSE/TOUCH) — Webcam unavailable or denied; mouse/touch active!'
+                    : 'CAMERA: FALLBACK (MOUSE/TOUCH) — Click "ENABLE WEBCAM" anytime for hand control.',
+                'CAMERA: FALLBACK (MOUSE/TOUCH)',
+                'text-[#fee440]',
+                '#fee440'
+            );
+            updateTelemetryUI(0);
+        }
+
+        function onHandResults(results) {
+            if (!cameraRunning) return;
+            const W = handCanvas.width;
+            const H = handCanvas.height;
+
+            handCtx.save();
+            handCtx.clearRect(0, 0, W, H);
+
+            if (results && results.image) {
+                handCtx.drawImage(results.image, 0, 0, W, H);
+            }
+            handCtx.fillStyle = 'rgba(5, 6, 12, 0.35)';
+            handCtx.fillRect(0, 0, W, H);
+
+            if (results && results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const lm = results.multiHandLandmarks[0];
+                InputState.handDetected = true;
+
+                // Draw 21-point custom neon skeleton
+                handCtx.strokeStyle = '#00f5d4';
+                handCtx.lineWidth = 2.5;
+                for (const [a, b] of HAND_BONES) {
+                    handCtx.beginPath();
+                    handCtx.moveTo(lm[a].x * W, lm[a].y * H);
+                    handCtx.lineTo(lm[b].x * W, lm[b].y * H);
+                    handCtx.stroke();
+                }
+
+                for (let i = 0; i < lm.length; i++) {
+                    handCtx.fillStyle = (i === 4 || i === 8) ? '#fee440' : '#ff007f';
+                    handCtx.beginPath();
+                    handCtx.arc(lm[i].x * W, lm[i].y * H, (i === 4 || i === 8) ? 4 : 2.5, 0, Math.PI * 2);
+                    handCtx.fill();
+                }
+
+                const indexTip = lm[8];
+                const thumbTip = lm[4];
+                const wrist = lm[0];
+
+                // Mirror X and map inner 80% active box to full 0..1 stage
+                const rawX = 1 - indexTip.x;
+                const rawY = indexTip.y;
+                const clampedX = Math.max(0, Math.min(1, (rawX - 0.1) / 0.8));
+                const clampedY = Math.max(0, Math.min(1, (rawY - 0.1) / 0.8));
+
+                InputState.x += (clampedX - InputState.x) * 0.45;
+                InputState.y += (clampedY - InputState.y) * 0.45;
+
+                // Pinch detection (Thumb 4 to Index 8)
+                const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+                const pinchPct = Math.max(0, Math.min(100, Math.round((1 - (pinchDist - 0.03) / 0.16) * 100)));
+                InputState.pinchStrength = pinchPct;
+                InputState.isPinching = (pinchDist < 0.068) || InputState.pointerDown;
+
+                // Extended fingers detection
+                const fingerTips = [4, 8, 12, 16, 20];
+                const fingerPips = [3, 6, 10, 14, 18];
+                let extendedCount = 0;
+
+                const thumbExtended = Math.hypot(lm[4].x - lm[9].x, lm[4].y - lm[9].y) > 0.11;
+                InputState.fingers[0] = thumbExtended;
+                if (thumbExtended) extendedCount++;
+
+                for (let i = 1; i < 5; i++) {
+                    const isExt = lm[fingerTips[i]].y < lm[fingerPips[i]].y;
+                    InputState.fingers[i] = isExt;
+                    if (isExt) extendedCount++;
+                }
+
+                // Palm openness
+                const avgTipDist = [8, 12, 16, 20].reduce((acc, idx) => {
+                    return acc + Math.hypot(lm[idx].x - wrist.x, lm[idx].y - wrist.y);
+                }, 0) / 4;
+                const palmPct = Math.max(0, Math.min(100, Math.round(((avgTipDist - 0.14) / 0.24) * 100)));
+                InputState.palmOpenness = palmPct;
+                InputState.isOpenPalm = extendedCount >= 4 && palmPct > 55;
+
+                if (InputState.isPinching) {
+                    InputState.gestureName = 'PINCH / FIRE';
+                } else if (InputState.isOpenPalm) {
+                    InputState.gestureName = 'OPEN PALM';
+                } else if (extendedCount === 0) {
+                    InputState.gestureName = 'FIST';
+                } else if (InputState.fingers[1] && !InputState.fingers[2]) {
+                    InputState.gestureName = 'POINTING';
+                } else {
+                    InputState.gestureName = `${extendedCount} FINGERS`;
+                }
+
+                // Highlight active index pointer ring on mini HUD
+                handCtx.beginPath();
+                handCtx.arc(indexTip.x * W, indexTip.y * H, InputState.isPinching ? 12 : 7, 0, Math.PI * 2);
+                handCtx.strokeStyle = InputState.isPinching ? '#fee440' : '#00ff66';
+                handCtx.lineWidth = 2.5;
+                handCtx.stroke();
+
+                updateTelemetryUI(extendedCount);
+            } else {
+                InputState.handDetected = false;
+                InputState.isPinching = InputState.pointerDown;
+                InputState.isOpenPalm = false;
+                InputState.gestureName = InputState.pointerDown ? 'PINCH / CLICK' : 'SEARCHING HAND...';
+                updateTelemetryUI(0);
+            }
+
+            handCtx.restore();
+        }
+
+        function updateTelemetryUI(extendedCount) {
+            document.getElementById('gestureBadge').textContent = InputState.gestureName;
+            document.getElementById('fingerCountBadge').textContent =
+                (InputState.mode === 'CAMERA' && InputState.handDetected) ? `${extendedCount}/5` : '--';
+
+            document.getElementById('pinchValText').textContent = `${InputState.pinchStrength}%`;
+            document.getElementById('pinchMeterBar').style.width = `${InputState.pinchStrength}%`;
+
+            document.getElementById('palmValText').textContent = `${InputState.palmOpenness}%`;
+            document.getElementById('palmMeterBar').style.width = `${InputState.palmOpenness}%`;
+
+            const ledIds = ['led-thumb', 'led-index', 'led-middle', 'led-ring', 'led-pinky'];
+            ledIds.forEach((id, idx) => {
+                const el = document.getElementById(id);
+                const active = InputState.fingers[idx];
+                if (active) {
+                    el.className = 'py-1.5 bg-[#00f5d4]/20 border border-[#00f5d4] text-[#00f5d4] rounded shadow-[0_0_6px_rgba(0,245,212,0.5)]';
+                } else {
+                    el.className = 'py-1.5 bg-[#14172b] border border-slate-700 text-slate-500 rounded';
+                }
+            });
+        }
+
+        /**
+         * ============================================================================
+         * 4. UNIFIED POINTER (MOUSE / TOUCH) 1:1 COORDINATE MAPPING
+         * ============================================================================
+         */
+        const gameCanvas = document.getElementById('gameCanvas');
+        const ctx = gameCanvas.getContext('2d');
+        const LOGICAL_W = 960;
+        const LOGICAL_H = 540;
+
+        function updatePointerFromEvent(e) {
+            const rect = gameCanvas.getBoundingClientRect();
+            if (rect.width <= 0 || rect.height <= 0) return;
+
+            const nx = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+            const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+
+            // Allow mouse/touch movement immediately if camera isn't actively tracking a hand
+            if (InputState.mode !== 'CAMERA' || !InputState.handDetected) {
+                InputState.x = nx;
+                InputState.y = ny;
+                if (InputState.mode !== 'CAMERA') {
+                    InputState.gestureName = InputState.pointerDown ? 'PINCH / CLICK' : 'MOUSE/TOUCH';
+                    updateTelemetryUI(0);
+                }
+            }
+        }
+
+        gameCanvas.addEventListener('pointermove', (e) => {
+            updatePointerFromEvent(e);
+        });
+
+        gameCanvas.addEventListener('pointerdown', (e) => {
+            sfx.unlock();
+            try { gameCanvas.setPointerCapture(e.pointerId); } catch (err) {}
+            InputState.pointerDown = true;
+            InputState.isPinching = true;
+            InputState.pinchStrength = 100;
+            updatePointerFromEvent(e);
+            updateTelemetryUI(InputState.handDetected ? InputState.fingers.filter(Boolean).length : 0);
+        });
+
+        function releasePointer(e) {
+            if (e && e.pointerId !== undefined) {
+                try { gameCanvas.releasePointerCapture(e.pointerId); } catch (err) {}
+            }
+            InputState.pointerDown = false;
+            if (InputState.mode !== 'CAMERA' || !InputState.handDetected) {
+                InputState.isPinching = false;
+                InputState.pinchStrength = 0;
+                InputState.gestureName = InputState.mode === 'CAMERA' ? 'SEARCHING HAND...' : 'MOUSE/TOUCH';
+                updateTelemetryUI(0);
+            }
+        }
+
+        gameCanvas.addEventListener('pointerup', releasePointer);
+        gameCanvas.addEventListener('pointercancel', releasePointer);
+
+        // Spacebar shortcut for Pinch / Flap / Action
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' && document.activeElement.tagName !== 'BUTTON') {
+                e.preventDefault();
+                sfx.unlock();
+                InputState.isPinching = true;
+                InputState.pinchStrength = 100;
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            if (e.code === 'Space') {
+                if (!InputState.pointerDown) {
+                    InputState.isPinching = false;
+                    InputState.pinchStrength = 0;
+                }
+            }
+        });
+
+        /**
+         * ============================================================================
+         * 5. ARCADE ENGINE & PERSISTENT 960x540 AIR CANVAS BUFFER
+         * ============================================================================
+         */
+        const GAME_CONFIGS = {
+            blaster: {
+                title: 'ASTEROID 86',
+                desc: 'Point your Index Finger to steer your starfighter. Pinch Thumb + Index (or click/hold) to fire dual plasma bolts!',
+                tip: 'Pinch Thumb + Index to fire rapid plasma bolts and collect green shield orbs!'
+            },
+            slicer: {
+                title: 'PIXEL SLASHER',
+                desc: 'Swipe your Index Finger across the screen like a glowing neon katana to slice 8-bit fruits while avoiding bombs!',
+                tip: 'Move fast or hold a pinch to ignite your neon katana blade!'
+            },
+            flappy: {
+                title: 'CYBER FLAP',
+                desc: 'Pulse between Fist and Open Palm—or Pinch / Tap—to fire thrusters and navigate through neon laser gates!',
+                tip: 'Quick rhythmic pinches or open-palm pulses keep your altitude steady!'
+            },
+            pong: {
+                title: 'NEON PONG 86',
+                desc: 'Move your Index Finger up and down to control the left cyan paddle vs the 86-Bit AI! Pinch on impact for a Power Smash!',
+                tip: 'Pinch right as the ball strikes your paddle for a high-velocity yellow Power Smash!'
+            },
+            catcher: {
+                title: 'LASER CATCHER',
+                desc: 'Slide your Index Finger left and right to catch gold coins, cyan gems, and green shields while dodging red spikes!',
+                tip: 'Pinch Thumb + Index to activate your magnetic tractor beam!'
+            },
+            bubbles: {
+                title: 'BUBBLE POP 86',
+                desc: 'Aim your reticle at rising neon bubbles and Pinch (or wave an open palm) to pop combos before they hit the top laser!',
+                tip: 'Pop gold star bubbles for +50 points and shockwave clears!'
+            },
+            canvas: {
+                title: 'AIR CANVAS 86',
+                desc: 'Air Drawing Studio! Point Index Finger to aim, Pinch Thumb + Index (or hold mouse/touch) to paint neon, pixel, rainbow & spray art!',
+                tip: 'Pinch Thumb + Index to draw; release pinch to lift your brush!'
+            }
+        };
+
+        // Persistent 960x540 offscreen artwork canvas + Undo stack
+        const paintCanvas = document.createElement('canvas');
+        paintCanvas.width = LOGICAL_W;
+        paintCanvas.height = LOGICAL_H;
+        const paintCtx = paintCanvas.getContext('2d');
+        const undoStack = [];
+        const MAX_UNDO_STEPS = 12;
+
+        function pushUndoSnapshot() {
+            try {
+                const snap = document.createElement('canvas');
+                snap.width = LOGICAL_W;
+                snap.height = LOGICAL_H;
+                snap.getContext('2d').drawImage(paintCanvas, 0, 0);
+                undoStack.push(snap);
+                if (undoStack.length > MAX_UNDO_STEPS) undoStack.shift();
+            } catch (e) {}
+        }
+
+        function undoLastStroke() {
+            if (undoStack.length === 0) return;
+            const prev = undoStack.pop();
+            paintCtx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+            paintCtx.drawImage(prev, 0, 0);
+            sfx.slice();
+        }
+
+        const Engine = {
+            currentGame: 'blaster',
+            state: 'MENU', // 'MENU', 'PLAYING', 'PAUSED', 'GAMEOVER'
+            score: 0,
+            level: 1,
+            lives: 3,
+            highScores: {
+                blaster: parseInt(localStorage.getItem('86bit_hi_blaster') || '0', 10),
+                slicer: parseInt(localStorage.getItem('86bit_hi_slicer') || '0', 10),
+                flappy: parseInt(localStorage.getItem('86bit_hi_flappy') || '0', 10),
+                pong: parseInt(localStorage.getItem('86bit_hi_pong') || '0', 10),
+                catcher: parseInt(localStorage.getItem('86bit_hi_catcher') || '0', 10),
+                bubbles: parseInt(localStorage.getItem('86bit_hi_bubbles') || '0', 10)
+            },
+            particles: [],
+            stars: [],
+            lastTime: 0,
+            frameCount: 0,
+            fpsTime: 0,
+
+            blaster: { shipX: 0.5, shipY: 0.85, bullets: [], enemies: [], powerups: [], cooldown: 0, spawnTimer: 0, shield: false },
+            slicer: { fruits: [], spawnTimer: 0, combo: 0, comboTimer: 0 },
+            flappy: { birdY: 0.45, birdVel: 0, pipes: [], spawnTimer: 0 },
+            pong: { playerY: 0.5, aiY: 0.5, balls: [], powerupTimer: 6 },
+            catcher: { basketX: 0.5, items: [], spawnTimer: 0, magnetEnergy: 100, shield: false },
+            bubbles: { list: [], spawnTimer: 0 },
+            canvasTool: {
+                color: '#00f5d4',
+                size: 9,
+                style: 'neon', // 'neon', 'pixel', 'rainbow', 'spray'
+                mirror: false,
+                wasDrawing: false,
+                lastX: null,
+                lastY: null,
+                hue: 0
+            }
+        };
+
+        // Initialize background starfield in 0..1 normalized space
+        for (let i = 0; i < 60; i++) {
+            Engine.stars.push({
+                x: Math.random(),
+                y: Math.random(),
+                speed: 0.05 + Math.random() * 0.25,
+                size: Math.random() > 0.7 ? 3 : 2,
+                color: Math.random() > 0.5 ? '#3a416f' : '#00f5d4'
+            });
+        }
+
+        // Responsive DPR-aware sizing keeping logical 960x540 coordinate system
+        function syncCanvasDPR() {
+            const wrapper = document.getElementById('canvasWrapper');
+            const rect = wrapper.getBoundingClientRect();
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const targetW = Math.max(LOGICAL_W, Math.round((rect.width || LOGICAL_W) * dpr));
+            const targetH = Math.max(LOGICAL_H, Math.round((rect.height || LOGICAL_H) * dpr));
+
+            if (gameCanvas.width !== targetW || gameCanvas.height !== targetH) {
+                gameCanvas.width = targetW;
+                gameCanvas.height = targetH;
+            }
+        }
+
+        if (typeof ResizeObserver !== 'undefined') {
+            const ro = new ResizeObserver(() => syncCanvasDPR());
+            ro.observe(document.getElementById('canvasWrapper'));
+        }
+        window.addEventListener('resize', syncCanvasDPR);
+
+        function updateHighScoreUI() {
+            Object.keys(Engine.highScores).forEach(key => {
+                const el = document.getElementById(`hi-${key}`);
+                if (el) el.textContent = Engine.highScores[key];
+            });
+        }
+
+        function updateHUD() {
+            document.getElementById('hudGameTitle').textContent = GAME_CONFIGS[Engine.currentGame].title;
+            const isCanvas = Engine.currentGame === 'canvas';
+
+            document.getElementById('hudLevelWrapper').classList.toggle('hidden', isCanvas);
+            document.getElementById('hudStatsWrapper').classList.toggle('hidden', isCanvas);
+            document.getElementById('hudCanvasStatus').classList.toggle('hidden', !isCanvas);
+            document.getElementById('hudCanvasStatus').classList.toggle('flex', isCanvas);
+            document.getElementById('airCanvasToolbar').classList.toggle('hidden', !isCanvas);
+            document.getElementById('airCanvasToolbar').classList.toggle('flex', isCanvas);
+
+            if (isCanvas) {
+                document.getElementById('hudBrushMode').textContent = Engine.canvasTool.style.toUpperCase();
+                document.getElementById('hudDrawState').textContent = InputState.isPinching ? 'PAINTING' : 'AIMING';
+                document.getElementById('hudDrawState').className = InputState.isPinching ? 'text-[#00ff66]' : 'text-[#fee440]';
+            } else {
+                document.getElementById('hudScore').textContent = String(Engine.score).padStart(4, '0');
+                document.getElementById('hudLevel').textContent = Engine.level;
+                document.getElementById('hudLives').textContent = Engine.lives > 0 ? '❤️'.repeat(Engine.lives) : '💀';
+            }
+        }
+
+        function selectGame(gameKey) {
+            Engine.currentGame = gameKey;
+            Engine.state = 'MENU';
+            Engine.score = 0;
+            Engine.level = 1;
+            Engine.lives = (gameKey === 'flappy') ? 1 : (gameKey === 'bubbles' ? 5 : 3);
+
+            document.querySelectorAll('.game-select-btn').forEach(btn => {
+                btn.classList.toggle('game-card-active', btn.dataset.game === gameKey);
+            });
+
+            const cfg = GAME_CONFIGS[gameKey];
+            document.getElementById('overlayTag').textContent = gameKey === 'canvas' ? 'CREATIVE STUDIO READY' : 'SELECT GAME READY';
+            document.getElementById('overlayTitle').textContent = cfg.title;
+            document.getElementById('overlayDesc').textContent = cfg.desc;
+            document.getElementById('quickTipText').textContent = cfg.tip;
+            document.getElementById('overlayFinalScore').classList.add('hidden');
+            document.getElementById('btnStartGame').textContent = gameKey === 'canvas' ? '🎨 OPEN CANVAS' : '▶ START GAME';
+            document.getElementById('gameOverlay').classList.remove('hidden');
+
+            const pauseBtn = document.getElementById('btnPauseGame');
+            if (pauseBtn) pauseBtn.textContent = '⏸ PAUSE';
+
+            updateHUD();
+        }
+
+        function startGame() {
+            sfx.unlock();
+            sfx.start();
+            Engine.state = 'PLAYING';
+            Engine.score = 0;
+            Engine.level = 1;
+            Engine.particles = [];
+            InputState.trail = [];
+            InputState.prevTriggerState = false;
+
+            const pauseBtn = document.getElementById('btnPauseGame');
+            if (pauseBtn) pauseBtn.textContent = '⏸ PAUSE';
+
+            if (Engine.currentGame === 'blaster') {
+                Engine.lives = 3;
+                Engine.blaster = { shipX: 0.5, shipY: 0.85, bullets: [], enemies: [], powerups: [], cooldown: 0, spawnTimer: 0.2, shield: false };
+            } else if (Engine.currentGame === 'slicer') {
+                Engine.lives = 3;
+                Engine.slicer = { fruits: [], spawnTimer: 0.2, combo: 0, comboTimer: 0 };
+            } else if (Engine.currentGame === 'flappy') {
+                Engine.lives = 1;
+                Engine.flappy = { birdY: 0.45, birdVel: -0.25, pipes: [], spawnTimer: 0.4 };
+            } else if (Engine.currentGame === 'pong') {
+                Engine.lives = 3;
+                Engine.pong = {
+                    playerY: 0.5,
+                    aiY: 0.5,
+                    powerupTimer: 6,
+                    balls: [{ x: 0.5, y: 0.5, vx: 0.46, vy: (Math.random() - 0.5) * 0.42, color: '#00f5d4', smash: false }]
+                };
+            } else if (Engine.currentGame === 'catcher') {
+                Engine.lives = 3;
+                Engine.catcher = { basketX: 0.5, items: [], spawnTimer: 0.2, magnetEnergy: 100, shield: false };
+            } else if (Engine.currentGame === 'bubbles') {
+                Engine.lives = 5;
+                Engine.bubbles = { list: [], spawnTimer: 0.1 };
+            } else if (Engine.currentGame === 'canvas') {
+                Engine.canvasTool.lastX = null;
+                Engine.canvasTool.lastY = null;
+                Engine.canvasTool.wasDrawing = false;
+            }
+
+            document.getElementById('gameOverlay').classList.add('hidden');
+            updateHUD();
+        }
+
+        function triggerGameOver() {
+            if (Engine.state === 'GAMEOVER') return;
+            Engine.state = 'GAMEOVER';
+            sfx.gameOver();
+
+            const key = Engine.currentGame;
+            if (Engine.highScores[key] !== undefined && Engine.score > Engine.highScores[key]) {
+                Engine.highScores[key] = Engine.score;
+                try { localStorage.setItem(`86bit_hi_${key}`, String(Engine.score)); } catch (e) {}
+                updateHighScoreUI();
+            }
+
+            document.getElementById('overlayTag').textContent = 'SYSTEM HALTED // GAME OVER';
+            document.getElementById('overlayTitle').textContent = GAME_CONFIGS[key].title;
+            document.getElementById('overlayDesc').textContent = 'Great hand coordination! Ready for another run?';
+            const finalEl = document.getElementById('overlayFinalScore');
+            finalEl.textContent = `FINAL SCORE: ${Engine.score}  |  BEST: ${Engine.highScores[key] || 0}`;
+            finalEl.classList.remove('hidden');
+            document.getElementById('btnStartGame').textContent = '↻ PLAY AGAIN';
+            document.getElementById('gameOverlay').classList.remove('hidden');
+            updateHUD();
+        }
+
+        function spawnParticles(x, y, color, count = 12) {
+            for (let i = 0; i < count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 50 + Math.random() * 200;
+                Engine.particles.push({
+                    x, y,
+                    vx: Math.cos(angle) * speed,
+                    vy: Math.sin(angle) * speed,
+                    life: 0.35 + Math.random() * 0.3,
+                    maxLife: 0.65,
+                    size: 4 + Math.floor(Math.random() * 5),
+                    color
+                });
+            }
+        }
+
+        /**
+         * ============================================================================
+         * 6. GAME LOGIC UPDATES (All coordinates in 960x540 Logical Space)
+         * ============================================================================
+         */
+        function updateGame(dt) {
+            const currentTrigger = InputState.isPinching || (Engine.currentGame === 'flappy' && InputState.isOpenPalm);
+            InputState.justTriggered = currentTrigger && !InputState.prevTriggerState;
+            InputState.prevTriggerState = currentTrigger;
+
+            // Update pointer trail in 960x540 space
+            InputState.trail.push({ x: InputState.x * LOGICAL_W, y: InputState.y * LOGICAL_H, age: 0 });
+            if (InputState.trail.length > 14) InputState.trail.shift();
+            InputState.trail.forEach(p => p.age += dt);
+
+            // Scroll background stars
+            Engine.stars.forEach(s => {
+                s.y += s.speed * dt;
+                if (s.y > 1) { s.y = 0; s.x = Math.random(); }
+            });
+
+            // Update particles
+            for (let i = Engine.particles.length - 1; i >= 0; i--) {
+                const p = Engine.particles[i];
+                p.x += p.vx * dt;
+                p.y += p.vy * dt;
+                p.life -= dt;
+                if (p.life <= 0) Engine.particles.splice(i, 1);
+            }
+
+            if (Engine.state !== 'PLAYING') return;
+
+            Engine.level = 1 + Math.floor(Engine.score / 150);
+
+            if (Engine.currentGame === 'blaster') updateBlaster(dt);
+            else if (Engine.currentGame === 'slicer') updateSlicer(dt);
+            else if (Engine.currentGame === 'flappy') updateFlappy(dt);
+            else if (Engine.currentGame === 'pong') updatePong(dt);
+            else if (Engine.currentGame === 'catcher') updateCatcher(dt);
+            else if (Engine.currentGame === 'bubbles') updateBubbles(dt);
+            else if (Engine.currentGame === 'canvas') updateAirCanvas(dt);
+
+            updateHUD();
+        }
+
+        // --- MODE 1: ASTEROID 86 ---
+        function updateBlaster(dt) {
+            const g = Engine.blaster;
+            const W = LOGICAL_W;
+            const H = LOGICAL_H;
+
+            g.shipX += (InputState.x - g.shipX) * 14 * dt;
+            g.shipY += (Math.max(0.22, InputState.y) - g.shipY) * 14 * dt;
+
+            // Fire dual plasma bolts on pinch
+            g.cooldown -= dt;
+            if (InputState.isPinching && g.cooldown <= 0) {
+                const sx = g.shipX * W;
+                const sy = g.shipY * H;
+                g.bullets.push({ x: sx - 12, y: sy - 16, vy: -640 });
+                g.bullets.push({ x: sx + 12, y: sy - 16, vy: -640 });
+                g.cooldown = 0.17;
+                sfx.shoot();
+            }
+
+            // Spawn asteroids, UFOs, and shield orbs
+            g.spawnTimer -= dt;
+            if (g.spawnTimer <= 0) {
+                const roll = Math.random();
+                if (roll < 0.1) {
+                    g.powerups.push({
+                        x: 50 + Math.random() * (W - 100),
+                        y: -25,
+                        vy: 145
+                    });
+                } else {
+                    const isAlien = roll < 0.36;
+                    g.enemies.push({
+                        x: 50 + Math.random() * (W - 100),
+                        y: -30,
+                        vy: (125 + Math.random() * 95) * (1 + Engine.level * 0.11),
+                        vx: isAlien ? (Math.random() - 0.5) * 150 : 0,
+                        radius: isAlien ? 22 : 24 + Math.random() * 10,
+                        hp: isAlien ? 2 : 1,
+                        type: isAlien ? 'ALIEN' : 'ROCK',
+                        rot: 0
+                    });
+                }
+                g.spawnTimer = Math.max(0.32, 0.98 - Engine.level * 0.07);
+            }
+
+            for (let i = g.bullets.length - 1; i >= 0; i--) {
+                g.bullets[i].y += g.bullets[i].vy * dt;
+                if (g.bullets[i].y < -20) g.bullets.splice(i, 1);
+            }
+
+            const sx = g.shipX * W;
+            const sy = g.shipY * H;
+
+            // Powerups
+            for (let i = g.powerups.length - 1; i >= 0; i--) {
+                const p = g.powerups[i];
+                p.y += p.vy * dt;
+                if (Math.hypot(sx - p.x, sy - p.y) < 34) {
+                    g.shield = true;
+                    Engine.score += 30;
+                    sfx.magnet();
+                    spawnParticles(p.x, p.y, '#00ff66', 16);
+                    g.powerups.splice(i, 1);
+                    continue;
+                }
+                if (p.y > H + 30) g.powerups.splice(i, 1);
+            }
+
+            // Enemies
+            for (let i = g.enemies.length - 1; i >= 0; i--) {
+                const e = g.enemies[i];
+                e.y += e.vy * dt;
+                e.x += e.vx * dt;
+                e.rot += 2 * dt;
+                if (e.x < 35 || e.x > W - 35) e.vx *= -1;
+
+                let destroyed = false;
+                for (let b = g.bullets.length - 1; b >= 0; b--) {
+                    const bul = g.bullets[b];
+                    if (Math.hypot(bul.x - e.x, bul.y - e.y) < e.radius + 9) {
+                        g.bullets.splice(b, 1);
+                        e.hp--;
+                        if (e.hp <= 0) {
+                            Engine.score += e.type === 'ALIEN' ? 25 : 10;
+                            sfx.explosion();
+                            spawnParticles(e.x, e.y, e.type === 'ALIEN' ? '#ff007f' : '#fee440', 14);
+                            g.enemies.splice(i, 1);
+                            destroyed = true;
+                        } else {
+                            sfx.slice();
+                        }
+                        break;
+                    }
+                }
+                if (destroyed) continue;
+
+                if (Math.hypot(sx - e.x, sy - e.y) < e.radius + 18) {
+                    g.enemies.splice(i, 1);
+                    if (g.shield) {
+                        g.shield = false;
+                        sfx.slice();
+                        spawnParticles(sx, sy, '#00ff66', 20);
+                    } else {
+                        sfx.explosion();
+                        spawnParticles(sx, sy, '#00f5d4', 22);
+                        Engine.lives--;
+                        if (Engine.lives <= 0) { triggerGameOver(); return; }
+                    }
+                    continue;
+                }
+
+                if (e.y > H + 45) g.enemies.splice(i, 1);
+            }
+        }
+
+        // --- MODE 2: PIXEL SLASHER ---
+        function updateSlicer(dt) {
+            const g = Engine.slicer;
+            const W = LOGICAL_W;
+            const H = LOGICAL_H;
+
+            g.spawnTimer -= dt;
+            if (g.spawnTimer <= 0) {
+                const count = 1 + (Math.random() < 0.45 ? 1 : 0);
+                const emojis = ['🍉', '🍒', '🍋', '🍇', '⭐'];
+                for (let k = 0; k < count; k++) {
+                    const isBomb = Math.random() < Math.min(0.3, 0.14 + Engine.level * 0.02);
+                    g.fruits.push({
+                        x: W * (0.2 + Math.random() * 0.6),
+                        y: H + 30,
+                        vx: (Math.random() - 0.5) * 260,
+                        vy: -(H * (1.02 + Math.random() * 0.28)),
+                        radius: 28,
+                        isBomb,
+                        icon: isBomb ? '💣' : emojis[Math.floor(Math.random() * emojis.length)]
+                    });
+                }
+                g.spawnTimer = Math.max(0.58, 1.4 - Engine.level * 0.07);
+            }
+
+            const curX = InputState.x * W;
+            const curY = InputState.y * H;
+            const prevPt = InputState.trail.length >= 2 ? InputState.trail[InputState.trail.length - 2] : { x: curX, y: curY };
+            const bladeSpeed = Math.hypot(curX - prevPt.x, curY - prevPt.y) / Math.max(0.016, dt);
+            const canSlice = bladeSpeed > 150 || InputState.isPinching;
+
+            if (g.comboTimer > 0) {
+                g.comboTimer -= dt;
+                if (g.comboTimer <= 0) g.combo = 0;
+            }
+
+            for (let i = g.fruits.length - 1; i >= 0; i--) {
+                const f = g.fruits[i];
+                f.x += f.vx * dt;
+                f.y += f.vy * dt;
+                f.vy += (H * 1.15) * dt;
+
+                if (canSlice && Math.hypot(curX - f.x, curY - f.y) < f.radius + 20) {
+                    if (f.isBomb) {
+                        sfx.explosion();
+                        spawnParticles(f.x, f.y, '#ff007f', 24);
+                        g.fruits.splice(i, 1);
+                        Engine.lives--;
+                        if (Engine.lives <= 0) { triggerGameOver(); return; }
+                        continue;
+                    } else {
+                        sfx.slice();
+                        g.combo++;
+                        g.comboTimer = 0.45;
+                        Engine.score += 15 + (g.combo > 1 ? g.combo * 5 : 0);
+                        spawnParticles(f.x, f.y, '#fee440', 14);
+                        g.fruits.splice(i, 1);
+                        continue;
+                    }
+                }
+
+                if (f.y > H + 50 && f.vy > 0) {
+                    if (!f.isBomb) {
+                        Engine.lives--;
+                        sfx.explosion();
+                        if (Engine.lives <= 0) { triggerGameOver(); return; }
+                    }
+                    g.fruits.splice(i, 1);
+                }
+            }
+        }
+
+        // --- MODE 3: CYBER FLAP ---
+        function updateFlappy(dt) {
+            const g = Engine.flappy;
+            const W = LOGICAL_W;
+            const H = LOGICAL_H;
+
+            if (InputState.justTriggered) {
+                g.birdVel = -0.58;
+                sfx.flap();
+                spawnParticles(W * 0.24, g.birdY * H + 12, '#00f5d4', 8);
+            }
+
+            g.birdVel += 1.55 * dt;
+            g.birdY += g.birdVel * dt;
+
+            if (g.birdY < 0.04) { g.birdY = 0.04; g.birdVel = 0; }
+            if (g.birdY > 0.94) {
+                sfx.explosion();
+                spawnParticles(W * 0.24, g.birdY * H, '#ff007f', 22);
+                Engine.lives = 0;
+                triggerGameOver();
+                return;
+            }
+
+            g.spawnTimer -= dt;
+            if (g.spawnTimer <= 0) {
+                const gapHeight = Math.max(0.27, 0.37 - Engine.level * 0.01);
+                const gapCenter = 0.25 + Math.random() * 0.5;
+                g.pipes.push({
+                    x: W + 45,
+                    width: 52,
+                    gapTop: (gapCenter - gapHeight / 2) * H,
+                    gapBottom: (gapCenter + gapHeight / 2) * H,
+                    passed: false
+                });
+                g.spawnTimer = 1.75;
+            }
+
+            const bx = W * 0.24;
+            const by = g.birdY * H;
+            const br = 16;
+
+            for (let i = g.pipes.length - 1; i >= 0; i--) {
+                const p = g.pipes[i];
+                p.x -= (240 + Engine.level * 14) * dt;
+
+                if (!p.passed && p.x + p.width < bx) {
+                    p.passed = true;
+                    Engine.score += 20;
+                    sfx.score();
+                }
+
+                const inX = bx + br > p.x && bx - br < p.x + p.width;
+                const hitTop = by - br < p.gapTop;
+                const hitBot = by + br > p.gapBottom;
+                if (inX && (hitTop || hitBot)) {
+                    sfx.explosion();
+                    spawnParticles(bx, by, '#ff007f', 22);
+                    Engine.lives = 0;
+                    triggerGameOver();
+                    return;
+                }
+
+                if (p.x + p.width < -60) g.pipes.splice(i, 1);
+            }
+        }
+
+        // --- MODE 4: NEON PONG 86 ---
+        function updatePong(dt) {
+            const g = Engine.pong;
+            const W = LOGICAL_W;
+            const H = LOGICAL_H;
+
+            g.playerY += (InputState.y - g.playerY) * 16 * dt;
+            g.playerY = Math.max(0.12, Math.min(0.88, g.playerY));
+
+            let targetBall = g.balls[0];
+            for (const b of g.balls) {
+                if (b.vx > 0 && (!targetBall || b.x > targetBall.x)) targetBall = b;
+            }
+            if (targetBall) {
+                const aiSpeed = 0.52 + Math.min(0.45, Engine.level * 0.05);
+                const diff = targetBall.y - g.aiY;
+                g.aiY += Math.sign(diff) * Math.min(Math.abs(diff), aiSpeed * dt);
+                g.aiY = Math.max(0.12, Math.min(0.88, g.aiY));
+            }
+
+            g.powerupTimer -= dt;
+            if (g.powerupTimer <= 0 && g.balls.length < 3) {
+                g.balls.push({
+                    x: 0.5,
+                    y: 0.25 + Math.random() * 0.5,
+                    vx: (Math.random() > 0.5 ? 1 : -1) * 0.44,
+                    vy: (Math.random() - 0.5) * 0.5,
+                    color: '#ff007f',
+                    smash: false
+                });
+                g.powerupTimer = 9;
+                sfx.score();
+            }
+
+            const paddleH = 0.20;
+            const playerX = 0.055;
+            const aiX = 0.945;
+
+            for (let i = g.balls.length - 1; i >= 0; i--) {
+                const b = g.balls[i];
+                b.x += b.vx * dt;
+                b.y += b.vy * dt;
+
+                if (b.y < 0.03) { b.y = 0.03; b.vy = Math.abs(b.vy); sfx.pongHit(340); }
+                if (b.y > 0.97) { b.y = 0.97; b.vy = -Math.abs(b.vy); sfx.pongHit(340); }
+
+                if (b.vx < 0 && b.x <= playerX + 0.02 && b.x >= playerX - 0.025 && Math.abs(b.y - g.playerY) <= paddleH / 2 + 0.03) {
+                    const offset = (b.y - g.playerY) / (paddleH / 2);
+                    const isSmash = InputState.isPinching;
+                    const speedBoost = isSmash ? 1.28 : 1.05;
+                    b.vx = Math.min(1.15, Math.abs(b.vx) * speedBoost);
+                    b.vy = offset * 0.65;
+                    b.smash = isSmash;
+                    b.color = isSmash ? '#fee440' : '#00f5d4';
+                    Engine.score += isSmash ? 25 : 10;
+                    sfx.pongHit(isSmash ? 760 : 520);
+                    spawnParticles(b.x * W, b.y * H, b.color, isSmash ? 16 : 8);
+                }
+
+                if (b.vx > 0 && b.x >= aiX - 0.02 && b.x <= aiX + 0.025 && Math.abs(b.y - g.aiY) <= paddleH / 2 + 0.03) {
+                    const offset = (b.y - g.aiY) / (paddleH / 2);
+                    b.vx = -Math.abs(b.vx) * 1.03;
+                    b.vy = offset * 0.6;
+                    b.smash = false;
+                    sfx.pongHit(420);
+                    spawnParticles(b.x * W, b.y * H, '#9b5de5', 8);
+                }
+
+                if (b.x > 1.03) {
+                    Engine.score += 50;
+                    sfx.score();
+                    spawnParticles(W * 0.95, b.y * H, '#00ff66', 20);
+                    if (g.balls.length > 1) {
+                        g.balls.splice(i, 1);
+                    } else {
+                        b.x = 0.5; b.y = 0.5;
+                        b.vx = -0.46; b.vy = (Math.random() - 0.5) * 0.45;
+                        b.smash = false; b.color = '#00f5d4';
+                    }
+                    continue;
+                }
+
+                if (b.x < -0.03) {
+                    sfx.explosion();
+                    spawnParticles(W * 0.05, b.y * H, '#ff007f', 20);
+                    if (g.balls.length > 1) {
+                        g.balls.splice(i, 1);
+                    } else {
+                        Engine.lives--;
+                        if (Engine.lives <= 0) { triggerGameOver(); return; }
+                        b.x = 0.5; b.y = 0.5;
+                        b.vx = 0.45; b.vy = (Math.random() - 0.5) * 0.4;
+                        b.smash = false; b.color = '#00f5d4';
+                    }
+                }
+            }
+        }
+
+        // --- MODE 5: LASER CATCHER ---
+        function updateCatcher(dt) {
+            const g = Engine.catcher;
+            const W = LOGICAL_W;
+            const H = LOGICAL_H;
+
+            g.basketX += (InputState.x - g.basketX) * 16 * dt;
+            g.basketX = Math.max(0.08, Math.min(0.92, g.basketX));
+
+            const magnetActive = InputState.isPinching && g.magnetEnergy > 5;
+            if (magnetActive) {
+                g.magnetEnergy = Math.max(0, g.magnetEnergy - 38 * dt);
+            } else {
+                g.magnetEnergy = Math.min(100, g.magnetEnergy + 18 * dt);
+            }
+
+            g.spawnTimer -= dt;
+            if (g.spawnTimer <= 0) {
+                const r = Math.random();
+                let type = 'COIN';
+                if (r < 0.24) type = 'SPIKE';
+                else if (r < 0.42) type = 'GEM';
+                else if (r < 0.50) type = 'SHIELD';
+
+                g.items.push({
+                    x: (0.08 + Math.random() * 0.84) * W,
+                    y: -25,
+                    vy: (200 + Math.random() * 120) * (1 + Engine.level * 0.1),
+                    type
+                });
+                g.spawnTimer = Math.max(0.28, 0.82 - Engine.level * 0.05);
+            }
+
+            const bx = g.basketX * W;
+            const by = H * 0.88;
+
+            for (let i = g.items.length - 1; i >= 0; i--) {
+                const it = g.items[i];
+
+                if (magnetActive && it.type !== 'SPIKE') {
+                    const dx = bx - it.x;
+                    const dy = by - it.y;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist < W * 0.45 && dist > 1) {
+                        it.x += (dx / dist) * 380 * dt;
+                        it.y += (dy / dist) * 240 * dt;
+                    }
+                }
+
+                it.y += it.vy * dt;
+
+                if (Math.abs(it.x - bx) < 52 && Math.abs(it.y - by) < 28) {
+                    if (it.type === 'SPIKE') {
+                        if (g.shield) {
+                            g.shield = false;
+                            sfx.slice();
+                            spawnParticles(it.x, it.y, '#00f5d4', 18);
+                        } else {
+                            sfx.explosion();
+                            spawnParticles(it.x, it.y, '#ff007f', 22);
+                            Engine.lives--;
+                            if (Engine.lives <= 0) { triggerGameOver(); return; }
+                        }
+                    } else if (it.type === 'SHIELD') {
+                        g.shield = true;
+                        Engine.score += 30;
+                        sfx.magnet();
+                        spawnParticles(it.x, it.y, '#00f5d4', 16);
+                    } else if (it.type === 'GEM') {
+                        Engine.score += 40;
+                        sfx.score();
+                        spawnParticles(it.x, it.y, '#ff007f', 16);
+                    } else {
+                        Engine.score += 15;
+                        sfx.pongHit(660);
+                        spawnParticles(it.x, it.y, '#fee440', 10);
+                    }
+                    g.items.splice(i, 1);
+                    continue;
+                }
+
+                if (it.y > H + 35) g.items.splice(i, 1);
+            }
+        }
+
+        // --- MODE 6: BUBBLE POP 86 ---
+        function updateBubbles(dt) {
+            const g = Engine.bubbles;
+            const W = LOGICAL_W;
+            const H = LOGICAL_H;
+
+            g.spawnTimer -= dt;
+            if (g.spawnTimer <= 0) {
+                const isStar = Math.random() < 0.18;
+                const colors = ['#00f5d4', '#ff007f', '#00ff66', '#9b5de5'];
+                g.list.push({
+                    x: 55 + Math.random() * (W - 110),
+                    y: H + 30,
+                    vy: -(85 + Math.random() * 75) * (1 + Engine.level * 0.09),
+                    wobble: Math.random() * Math.PI * 2,
+                    radius: isStar ? 28 : 22 + Math.random() * 14,
+                    isStar,
+                    color: isStar ? '#fee440' : colors[Math.floor(Math.random() * colors.length)]
+                });
+                g.spawnTimer = Math.max(0.32, 0.92 - Engine.level * 0.05);
+            }
+
+            const cx = InputState.x * W;
+            const cy = InputState.y * H;
+            const activePop = InputState.isPinching || InputState.isOpenPalm;
+
+            for (let i = g.list.length - 1; i >= 0; i--) {
+                const b = g.list[i];
+                b.y += b.vy * dt;
+                b.wobble += 3 * dt;
+                b.x += Math.sin(b.wobble) * 40 * dt;
+
+                if (activePop && Math.hypot(cx - b.x, cy - b.y) < b.radius + 24) {
+                    sfx.pop();
+                    spawnParticles(b.x, b.y, b.color, b.isStar ? 22 : 12);
+                    Engine.score += b.isStar ? 50 : 15;
+                    g.list.splice(i, 1);
+                    continue;
+                }
+
+                if (b.y < 28) {
+                    sfx.explosion();
+                    spawnParticles(b.x, 28, '#ff0044', 12);
+                    g.list.splice(i, 1);
+                    Engine.lives--;
+                    if (Engine.lives <= 0) { triggerGameOver(); return; }
+                }
+            }
+        }
+
+        // --- MODE 7: AIR CANVAS 86 STUDIO ---
+        function updateAirCanvas(dt) {
+            const tool = Engine.canvasTool;
+            const px = InputState.x * LOGICAL_W;
+            const py = InputState.y * LOGICAL_H;
+
+            tool.hue = (tool.hue + 180 * dt) % 360;
+
+            if (InputState.isPinching) {
+                if (!tool.wasDrawing) {
+                    pushUndoSnapshot();
+                    tool.wasDrawing = true;
+                }
+
+                const activeColor = tool.style === 'rainbow' ? `hsl(${Math.floor(tool.hue)}, 100%, 58%)` : tool.color;
+
+                if (tool.lastX === null || tool.lastY === null) {
+                    tool.lastX = px;
+                    tool.lastY = py;
+                }
+
+                drawStrokeSegment(paintCtx, tool.lastX, tool.lastY, px, py, activeColor, tool.size, tool.style);
+                if (tool.mirror) {
+                    drawStrokeSegment(paintCtx, LOGICAL_W - tool.lastX, tool.lastY, LOGICAL_W - px, py, activeColor, tool.size, tool.style);
+                }
+
+                tool.lastX = px;
+                tool.lastY = py;
+            } else {
+                tool.wasDrawing = false;
+                tool.lastX = null;
+                tool.lastY = null;
+            }
+        }
+
+        function drawStrokeSegment(targetCtx, x0, y0, x1, y1, color, size, style) {
+            targetCtx.save();
+            if (style === 'pixel') {
+                const grid = Math.max(6, size * 1.6);
+                const dist = Math.hypot(x1 - x0, y1 - y0);
+                const steps = Math.max(1, Math.ceil(dist / (grid * 0.4)));
+                targetCtx.fillStyle = color;
+                for (let s = 0; s <= steps; s++) {
+                    const t = s / steps;
+                    const sx = Math.floor((x0 + (x1 - x0) * t) / grid) * grid;
+                    const sy = Math.floor((y0 + (y1 - y0) * t) / grid) * grid;
+                    targetCtx.fillRect(sx, sy, grid - 1, grid - 1);
+                }
+            } else if (style === 'spray') {
+                targetCtx.fillStyle = color;
+                const density = size * 3;
+                const radius = size * 2.2;
+                for (let i = 0; i < density; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const r = Math.random() * radius;
+                    targetCtx.fillRect(x1 + Math.cos(angle) * r, y1 + Math.sin(angle) * r, 2, 2);
+                }
+            } else {
+                targetCtx.strokeStyle = color;
+                targetCtx.lineWidth = size;
+                targetCtx.lineCap = 'round';
+                targetCtx.lineJoin = 'round';
+                targetCtx.shadowColor = color;
+                targetCtx.shadowBlur = style === 'neon' ? size * 1.8 : size;
+                targetCtx.beginPath();
+                targetCtx.moveTo(x0, y0);
+                targetCtx.lineTo(x1, y1);
+                targetCtx.stroke();
+            }
+            targetCtx.restore();
+        }
+
+        /**
+         * ============================================================================
+         * 7. RETRO PIXEL RENDERER (Scaled cleanly to 960x540 Logical Space)
+         * ============================================================================
+         */
+        function renderGame() {
+            const scaleX = gameCanvas.width / LOGICAL_W;
+            const scaleY = gameCanvas.height / LOGICAL_H;
+
+            ctx.save();
+            ctx.scale(scaleX, scaleY);
+
+            const W = LOGICAL_W;
+            const H = LOGICAL_H;
+
+            // Base background
+            ctx.fillStyle = '#05060c';
+            ctx.fillRect(0, 0, W, H);
+
+            // Optional semi-transparent webcam feed overlay on main stage
+            if (InputState.stageCamOverlay && cameraRunning && videoEl.readyState >= 2) {
+                ctx.save();
+                ctx.translate(W, 0);
+                ctx.scale(-1, 1);
+                ctx.globalAlpha = 0.24;
+                ctx.drawImage(videoEl, 0, 0, W, H);
+                ctx.restore();
+            }
+
+            // Retro Grid lines
+            ctx.strokeStyle = 'rgba(0, 245, 212, 0.07)';
+            ctx.lineWidth = 1;
+            const gridSize = 48;
+            for (let x = 0; x < W; x += gridSize) {
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+            }
+            for (let y = 0; y < H; y += gridSize) {
+                ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+            }
+
+            // Starfield
+            Engine.stars.forEach(s => {
+                ctx.fillStyle = s.color;
+                ctx.fillRect(s.x * W, s.y * H, s.size, s.size);
+            });
+
+            if (Engine.currentGame === 'blaster') renderBlaster(W, H);
+            else if (Engine.currentGame === 'slicer') renderSlicer(W, H);
+            else if (Engine.currentGame === 'flappy') renderFlappy(W, H);
+            else if (Engine.currentGame === 'pong') renderPong(W, H);
+            else if (Engine.currentGame === 'catcher') renderCatcher(W, H);
+            else if (Engine.currentGame === 'bubbles') renderBubbles(W, H);
+            else if (Engine.currentGame === 'canvas') renderAirCanvas(W, H);
+
+            // Render Pixel Particles
+            Engine.particles.forEach(p => {
+                ctx.fillStyle = p.color;
+                ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
+                ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+            });
+            ctx.globalAlpha = 1;
+
+            // Render Finger/Cursor Reticle
+            renderHandReticle(W, H);
+
+            ctx.restore();
+        }
+
+        function renderBlaster(W, H) {
+            const g = Engine.blaster;
+            const sx = g.shipX * W;
+            const sy = g.shipY * H;
+
+            // Plasma Bolts
+            ctx.fillStyle = '#fee440';
+            ctx.shadowColor = '#fee440';
+            ctx.shadowBlur = 8;
+            g.bullets.forEach(b => ctx.fillRect(b.x - 3, b.y - 10, 6, 18));
+            ctx.shadowBlur = 0;
+
+            // Shield Powerups
+            g.powerups.forEach(p => {
+                ctx.font = '28px sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillText('🛡️', p.x, p.y);
+            });
+
+            // Enemies
+            g.enemies.forEach(e => {
+                ctx.save();
+                ctx.translate(e.x, e.y);
+                if (e.type === 'ALIEN') {
+                    ctx.fillStyle = '#ff007f';
+                    ctx.fillRect(-18, -11, 36, 18);
+                    ctx.fillRect(-11, -18, 22, 7);
+                    ctx.fillRect(-22, -4, 4, 14);
+                    ctx.fillRect(18, -4, 4, 14);
+                    ctx.fillStyle = '#05060c';
+                    ctx.fillRect(-10, -7, 6, 6);
+                    ctx.fillRect(4, -7, 6, 6);
+                } else {
+                    ctx.rotate(e.rot);
+                    ctx.fillStyle = '#64748b';
+                    ctx.strokeStyle = '#cbd5e1';
+                    ctx.lineWidth = 3;
+                    ctx.fillRect(-e.radius * 0.8, -e.radius * 0.8, e.radius * 1.6, e.radius * 1.6);
+                    ctx.strokeRect(-e.radius * 0.8, -e.radius * 0.8, e.radius * 1.6, e.radius * 1.6);
+                }
+                ctx.restore();
+            });
+
+            // Starfighter Ship
+            ctx.save();
+            ctx.translate(sx, sy);
+            ctx.fillStyle = InputState.isPinching ? '#ff007f' : '#fee440';
+            ctx.fillRect(-7, 18, 14, 10 + Math.random() * 12);
+
+            ctx.fillStyle = '#00f5d4';
+            ctx.beginPath();
+            ctx.moveTo(0, -26);
+            ctx.lineTo(24, 18);
+            ctx.lineTo(0, 9);
+            ctx.lineTo(-24, 18);
+            ctx.closePath();
+            ctx.fill();
+
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(-5, -6, 10, 12);
+
+            if (g.shield) {
+                ctx.strokeStyle = '#00ff66';
+                ctx.lineWidth = 3;
+                ctx.beginPath();
+                ctx.arc(0, 0, 34, 0, Math.PI * 2);
+                ctx.stroke();
+            }
+            ctx.restore();
+        }
+
+        function renderSlicer(W, H) {
+            const g = Engine.slicer;
+
+            ctx.font = '44px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            g.fruits.forEach(f => {
+                if (f.isBomb) {
+                    ctx.beginPath();
+                    ctx.arc(f.x, f.y, f.radius, 0, Math.PI * 2);
+                    ctx.fillStyle = 'rgba(255, 0, 68, 0.25)';
+                    ctx.fill();
+                }
+                ctx.fillText(f.icon, f.x, f.y);
+            });
+
+            if (InputState.trail.length > 1) {
+                for (let i = 1; i < InputState.trail.length; i++) {
+                    const p0 = InputState.trail[i - 1];
+                    const p1 = InputState.trail[i];
+                    const ratio = i / InputState.trail.length;
+                    ctx.beginPath();
+                    ctx.moveTo(p0.x, p0.y);
+                    ctx.lineTo(p1.x, p1.y);
+                    ctx.strokeStyle = ratio > 0.6 ? '#00f5d4' : '#ff007f';
+                    ctx.lineWidth = ratio * 12;
+                    ctx.lineCap = 'round';
+                    ctx.stroke();
+                }
+            }
+
+            if (g.combo > 1 && g.comboTimer > 0) {
+                ctx.font = '18px "Press Start 2P"';
+                ctx.fillStyle = '#fee440';
+                ctx.fillText(`${g.combo}X COMBO!`, W / 2, 55);
+            }
+        }
+
+        function renderFlappy(W, H) {
+            const g = Engine.flappy;
+
+            g.pipes.forEach(p => {
+                ctx.fillStyle = '#1e293b';
+                ctx.strokeStyle = '#00ff66';
+                ctx.lineWidth = 3;
+
+                ctx.fillRect(p.x, 0, p.width, p.gapTop);
+                ctx.strokeRect(p.x, -2, p.width, p.gapTop + 2);
+
+                ctx.fillRect(p.x, p.gapBottom, p.width, H - p.gapBottom);
+                ctx.strokeRect(p.x, p.gapBottom, p.width, H - p.gapBottom + 2);
+            });
+
+            const bx = W * 0.24;
+            const by = g.birdY * H;
+            ctx.save();
+            ctx.translate(bx, by);
+            ctx.rotate(Math.max(-0.5, Math.min(0.6, g.birdVel * 0.8)));
+
+            ctx.fillStyle = '#fee440';
+            ctx.fillRect(-18, -14, 36, 28);
+            ctx.fillStyle = '#00f5d4';
+            ctx.fillRect(5, -9, 13, 9);
+            ctx.fillStyle = '#ff007f';
+            ctx.fillRect(-14, 0, 16, 12);
+            ctx.restore();
+        }
+
+        function renderPong(W, H) {
+            const g = Engine.pong;
+            ctx.strokeStyle = 'rgba(155, 93, 229, 0.45)';
+            ctx.setLineDash([12, 12]);
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(W / 2, 0);
+            ctx.lineTo(W / 2, H);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            const pH = H * 0.20;
+            const pW = 16;
+
+            ctx.fillStyle = InputState.isPinching ? '#fee440' : '#00f5d4';
+            ctx.shadowColor = ctx.fillStyle;
+            ctx.shadowBlur = 12;
+            ctx.fillRect(W * 0.055 - pW / 2, g.playerY * H - pH / 2, pW, pH);
+
+            ctx.fillStyle = '#ff007f';
+            ctx.shadowColor = '#ff007f';
+            ctx.fillRect(W * 0.945 - pW / 2, g.aiY * H - pH / 2, pW, pH);
+
+            g.balls.forEach(b => {
+                ctx.fillStyle = b.color;
+                ctx.shadowColor = b.color;
+                ctx.shadowBlur = b.smash ? 18 : 10;
+                ctx.fillRect(b.x * W - 9, b.y * H - 9, 18, 18);
+            });
+            ctx.shadowBlur = 0;
+        }
+
+        function renderCatcher(W, H) {
+            const g = Engine.catcher;
+            const bx = g.basketX * W;
+            const by = H * 0.88;
+            const magnetActive = InputState.isPinching && g.magnetEnergy > 5;
+
+            if (magnetActive) {
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(bx, by, W * 0.25, Math.PI, 0);
+                ctx.strokeStyle = 'rgba(254, 228, 64, 0.45)';
+                ctx.lineWidth = 3;
+                ctx.setLineDash([8, 6]);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            ctx.font = '32px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            g.items.forEach(it => {
+                const icon = it.type === 'SPIKE' ? '🔺' : it.type === 'GEM' ? '💎' : it.type === 'SHIELD' ? '🛡️' : '🪙';
+                ctx.fillText(icon, it.x, it.y);
+            });
+
+            ctx.fillStyle = '#00f5d4';
+            ctx.fillRect(bx - 48, by - 9, 96, 18);
+            ctx.fillStyle = '#ff007f';
+            ctx.fillRect(bx - 48, by - 16, 12, 16);
+            ctx.fillRect(bx + 36, by - 16, 12, 16);
+
+            if (g.shield) {
+                ctx.strokeStyle = '#00ff66';
+                ctx.lineWidth = 3;
+                ctx.strokeRect(bx - 54, by - 22, 108, 36);
+            }
+
+            ctx.fillStyle = '#14172b';
+            ctx.fillRect(16, H - 22, 140, 12);
+            ctx.fillStyle = '#fee440';
+            ctx.fillRect(16, H - 22, 1.4 * g.magnetEnergy, 12);
+        }
+
+        function renderBubbles(W, H) {
+            const g = Engine.bubbles;
+
+            ctx.strokeStyle = '#ff0044';
+            ctx.lineWidth = 3;
+            ctx.setLineDash([12, 8]);
+            ctx.beginPath();
+            ctx.moveTo(0, 28);
+            ctx.lineTo(W, 28);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            g.list.forEach(b => {
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+                ctx.fillStyle = b.color + '33';
+                ctx.fill();
+                ctx.strokeStyle = b.color;
+                ctx.lineWidth = 3;
+                ctx.stroke();
+
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(b.x - b.radius * 0.4, b.y - b.radius * 0.4, 6, 6);
+
+                if (b.isStar) {
+                    ctx.font = '24px sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText('⭐', b.x, b.y);
+                }
+                ctx.restore();
+            });
+        }
+
+        function renderAirCanvas(W, H) {
+            ctx.drawImage(paintCanvas, 0, 0, W, H);
+
+            if (Engine.canvasTool.mirror) {
+                ctx.save();
+                ctx.strokeStyle = 'rgba(254, 228, 64, 0.35)';
+                ctx.setLineDash([8, 8]);
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(W / 2, 0);
+                ctx.lineTo(W / 2, H);
+                ctx.stroke();
+                ctx.restore();
+            }
+
+            const rx = InputState.x * W;
+            const ry = InputState.y * H;
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(rx, ry, Engine.canvasTool.size / 2 + 4, 0, Math.PI * 2);
+            ctx.strokeStyle = InputState.isPinching ? '#00ff66' : Engine.canvasTool.color;
+            ctx.lineWidth = 2.5;
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        function renderHandReticle(W, H) {
+            const rx = InputState.x * W;
+            const ry = InputState.y * H;
+
+            ctx.save();
+            ctx.translate(rx, ry);
+            ctx.strokeStyle = InputState.isPinching ? '#ff007f' : '#00f5d4';
+            ctx.lineWidth = 2;
+
+            const size = InputState.isPinching ? 11 : 18;
+            ctx.strokeRect(-size, -size, size * 2, size * 2);
+
+            ctx.fillStyle = '#fee440';
+            ctx.fillRect(-2.5, -2.5, 5, 5);
+            ctx.restore();
+        }
+
+        /**
+         * ============================================================================
+         * 8. MAIN ANIMATION LOOP & UI EVENT BINDINGS
+         * ============================================================================
+         */
+        function gameLoop(timestamp) {
+            if (!Engine.lastTime) Engine.lastTime = timestamp;
+            const dt = Math.min(0.05, (timestamp - Engine.lastTime) / 1000);
+            Engine.lastTime = timestamp;
+
+            Engine.frameCount++;
+            if (timestamp - Engine.fpsTime >= 500) {
+                const fps = Math.round((Engine.frameCount * 1000) / (timestamp - Engine.fpsTime));
+                document.getElementById('fpsCounter').textContent = `${fps} FPS`;
+                Engine.frameCount = 0;
+                Engine.fpsTime = timestamp;
+            }
+
+            updateGame(dt);
+            renderGame();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Bind DOM Buttons
+        document.getElementById('btnToggleCam').addEventListener('click', initHandTracking);
+        document.getElementById('btnPlaceholderCam').addEventListener('click', initHandTracking);
+
+        document.getElementById('btnToggleStageCam').addEventListener('click', () => {
+            InputState.stageCamOverlay = !InputState.stageCamOverlay;
+            document.getElementById('stageCamBtnText').textContent = InputState.stageCamOverlay ? 'CAM OVERLAY: ON' : 'CAM OVERLAY: OFF';
+            sfx.playTone(700, 'square', 0.05);
+        });
+
+        document.getElementById('btnToggleSound').addEventListener('click', (e) => {
+            sfx.enabled = !sfx.enabled;
+            const btn = e.currentTarget;
+            btn.innerHTML = sfx.enabled
+                ? '<span>🔊</span><span class="hidden sm:inline">SFX: ON</span>'
+                : '<span>🔇</span><span class="hidden sm:inline">SFX: OFF</span>';
+            if (sfx.enabled) sfx.score();
+        });
+
+        document.getElementById('btnToggleCRT').addEventListener('click', (e) => {
+            const crt = document.getElementById('crtOverlay');
+            const isHidden = crt.classList.toggle('hidden');
+            e.currentTarget.innerHTML = !isHidden
+                ? '<span>📺</span><span class="hidden sm:inline">CRT: ON</span>'
+                : '<span>🖥️</span><span class="hidden sm:inline">CRT: OFF</span>';
+        });
+
+        document.querySelectorAll('.game-select-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                sfx.playTone(660, 'square', 0.06);
+                selectGame(btn.dataset.game);
+            });
+        });
+
+        document.getElementById('btnStartGame').addEventListener('click', startGame);
+        document.getElementById('btnRestartGame').addEventListener('click', startGame);
+
+        document.getElementById('btnPauseGame').addEventListener('click', (e) => {
+            if (Engine.state === 'PLAYING') {
+                Engine.state = 'PAUSED';
+                e.currentTarget.textContent = '▶ RESUME';
+            } else if (Engine.state === 'PAUSED') {
+                Engine.state = 'PLAYING';
+                e.currentTarget.textContent = '⏸ PAUSE';
+            }
+        });
+
+        // Air Canvas Studio Controls
+        document.querySelectorAll('.canvas-color-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                Engine.canvasTool.color = btn.dataset.color;
+                if (Engine.canvasTool.style === 'rainbow') {
+                    Engine.canvasTool.style = 'neon';
+                    document.querySelectorAll('.canvas-style-btn').forEach(b => b.classList.toggle('tool-btn-active', b.dataset.style === 'neon'));
+                }
+                document.querySelectorAll('.canvas-color-btn').forEach(b => {
+                    b.classList.toggle('border-white', b === btn);
+                    b.classList.toggle('border-slate-600', b !== btn);
+                });
+                sfx.playTone(740, 'square', 0.05);
+            });
+        });
+
+        document.querySelectorAll('.canvas-size-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                Engine.canvasTool.size = parseInt(btn.dataset.size, 10);
+                document.querySelectorAll('.canvas-size-btn').forEach(b => b.classList.toggle('tool-btn-active', b === btn));
+                sfx.playTone(620, 'square', 0.05);
+            });
+        });
+
+        document.querySelectorAll('.canvas-style-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                Engine.canvasTool.style = btn.dataset.style;
+                document.querySelectorAll('.canvas-style-btn').forEach(b => b.classList.toggle('tool-btn-active', b === btn));
+                sfx.playTone(820, 'square', 0.06);
+            });
+        });
+
+        document.getElementById('btnToggleMirror').addEventListener('click', (e) => {
+            Engine.canvasTool.mirror = !Engine.canvasTool.mirror;
+            e.currentTarget.textContent = Engine.canvasTool.mirror ? '🪞 MIRROR: ON' : '🪞 MIRROR: OFF';
+            e.currentTarget.classList.toggle('tool-btn-active', Engine.canvasTool.mirror);
+            sfx.score();
+        });
+
+        document.getElementById('btnUndoArt').addEventListener('click', undoLastStroke);
+
+        document.getElementById('btnClearArt').addEventListener('click', () => {
+            pushUndoSnapshot();
+            paintCtx.clearRect(0, 0, LOGICAL_W, LOGICAL_H);
+            sfx.explosion();
+        });
+
+        document.getElementById('btnExportArt').addEventListener('click', () => {
+            const exportCanvas = document.createElement('canvas');
+            exportCanvas.width = LOGICAL_W;
+            exportCanvas.height = LOGICAL_H;
+            const eCtx = exportCanvas.getContext('2d');
+            eCtx.fillStyle = '#05060c';
+            eCtx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
+            eCtx.drawImage(paintCanvas, 0, 0);
+
+            const link = document.createElement('a');
+            link.download = `86bit-air-art-${Date.now()}.png`;
+            link.href = exportCanvas.toDataURL('image/png');
+            link.click();
+            sfx.score();
+        });
+
+        // Boot Arcade
+        window.addEventListener('DOMContentLoaded', () => {
+            syncCanvasDPR();
+            updateHighScoreUI();
+            selectGame('blaster');
+            requestAnimationFrame(gameLoop);
+        });
+    </script>
+</body>
+</html>
